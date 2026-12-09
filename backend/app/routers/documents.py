@@ -13,20 +13,34 @@ from ..auth import get_current_user, require_roles
 from ..database import BASE_DIR, get_db
 from ..models import DocCategory, InternshipTask, TaskDocument, TaskParticipant, User
 from ..schemas import CopyFromPreviousRequest, DocCategoryCreate, DocCategoryUpdate
+from ..settings import get_upload_root
 
 router = APIRouter(prefix="/api", tags=["实习文档与分类"])
 
-UPLOAD_ROOT = BASE_DIR / "uploads"
-UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
+UPLOAD_ROOT = get_upload_root()
 
 
 def _to_stored_path(path: Path) -> str:
-    return path.relative_to(BASE_DIR).as_posix() if path.is_relative_to(BASE_DIR) else str(path)
+    if path.is_relative_to(UPLOAD_ROOT):
+        return f"uploads/{path.relative_to(UPLOAD_ROOT).as_posix()}"
+    if path.is_relative_to(BASE_DIR):
+        return path.relative_to(BASE_DIR).as_posix()
+    return str(path)
 
 
 def _resolve_stored_path(stored_path: str) -> Path:
     p = Path(stored_path)
-    return p if p.is_absolute() else (BASE_DIR / p)
+    if p.is_absolute():
+        return p
+    if stored_path.startswith("uploads/"):
+        rel = stored_path[len("uploads/") :]
+        cand = UPLOAD_ROOT / rel
+        if cand.exists():
+            return cand
+    cand_root = UPLOAD_ROOT / stored_path
+    if cand_root.exists():
+        return cand_root
+    return BASE_DIR / p
 
 
 def _check_task_doc_write_permission(db: Session, task: InternshipTask, user: User) -> None:

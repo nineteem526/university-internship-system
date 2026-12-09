@@ -5,6 +5,7 @@ from ..auth import create_access_token, get_current_user, hash_password, verify_
 from ..database import get_db
 from ..models import User
 from ..schemas import ChangePasswordRequest, LoginRequest, LoginResponse, UserBrief
+from ..settings import expose_demo_passwords, get_seed_password
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 
@@ -45,8 +46,10 @@ def demo_accounts(db: Session = Depends(get_db)):
     users = db.query(User).filter(User.username.in_(preferred)).all()
     order_map = {u: idx for idx, u in enumerate(preferred)}
     users.sort(key=lambda x: order_map.get(x.username, 999))
+    expose_pw = expose_demo_passwords()
     return {
-        "default_password": "123456",
+        "default_password": get_seed_password("default") if expose_pw else "",
+        "password_hint": "点击账号自动填充演示密码" if expose_pw else "演示环境已启用独立角色强密码，请向管理员或部署配置获取",
         "accounts": [
             {
                 "username": u.username,

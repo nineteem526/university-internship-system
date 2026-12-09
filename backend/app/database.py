@@ -1,16 +1,12 @@
-import os
-from pathlib import Path
 from typing import Generator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+from .settings import BASE_DIR, get_data_dir, get_database_url
 
-DEFAULT_SQLITE_URL = f"sqlite:///{(DATA_DIR / 'internship.db').as_posix()}"
-DATABASE_URL = os.environ.get("DATABASE_URL", DEFAULT_SQLITE_URL)
+DATA_DIR = get_data_dir()
+DATABASE_URL = get_database_url()
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 connect_args = {"check_same_thread": False} if is_sqlite else {}

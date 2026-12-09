@@ -1,19 +1,26 @@
 import copy
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Dict
 
 import yaml
+
+from .settings import load_app_env
+
+load_app_env()
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "workload_config.yaml"
 CONFIG_PATH = Path(os.environ.get("WORKLOAD_CONFIG_PATH", str(DEFAULT_CONFIG_PATH)))
 
 
 def get_config_path() -> Path:
-    env_path = os.environ.get("WORKLOAD_CONFIG_PATH")
-    if env_path:
-        return Path(env_path)
-    return CONFIG_PATH
+    env_path = os.environ.get("WORKLOAD_CONFIG_PATH", "").strip()
+    target = Path(env_path) if env_path else CONFIG_PATH
+    if not target.exists() and DEFAULT_CONFIG_PATH.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(DEFAULT_CONFIG_PATH, target)
+    return target
 
 
 def validate_config(data: Dict[str, Any]) -> Dict[str, Any]:

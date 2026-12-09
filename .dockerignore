@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+backend/.env*
+backend/data/*.db
+backend/uploads
+backend/tests
+**/__pycache__
+*.py[cod]
+frontend/node_modules
+frontend/dist
+docs
+*.bat
+*.log
+release-*.tar.gz

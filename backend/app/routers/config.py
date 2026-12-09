@@ -13,6 +13,7 @@ from ..config_loader import get_config, get_config_path, get_raw_yaml, save_conf
 from ..database import DATABASE_URL, get_db
 from ..models import InternshipTask, TaskDocument, TaskSignup, User, WorkloadAllocation, now_local
 from ..schemas import ConfigUpdateRequest
+from ..settings import SCHEMA_VERSION, get_public_base_url
 from .tasks import refresh_expired_signups
 
 router = APIRouter(prefix="/api", tags=["系统配置与概览"])
@@ -37,12 +38,14 @@ def _detect_lan_ip() -> str:
     return "127.0.0.1"
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 def health_check():
     db_type = "sqlite" if DATABASE_URL.startswith("sqlite") else "mysql"
     return {
         "status": "ok",
         "database": db_type,
+        "schema_version": SCHEMA_VERSION,
+        "public_url_configured": bool(get_public_base_url()),
         "time": now_local().isoformat(sep=" "),
     }
 
@@ -77,10 +80,21 @@ def get_mobile_qr(
     request: Request,
     format: Optional[str] = Query(default="json"),
 ):
-    lan_ip = _detect_lan_ip()
-    port = request.url.port or 8000
-    scheme = request.url.scheme or "http"
-    mobile_url = f"{scheme}://{lan_ip}:{port}/m/tasks"
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    public_base = get_public_base_url()
+    if public_base:
+        base_url = public_base
+    else:
+        fwd_host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        hostname_only = fwd_host.split(":")[0].strip().lower()
+        if fwd_host and hostname_only not in ("127.0.0.1", "localhost", "testserver", "0.0.0.0"):
+            base_url = f"{scheme}://{fwd_host}"
+        else:
+            lan_ip = _detect_lan_ip()
+            port = request.url.port or 8000
+            base_url = f"{scheme}://{lan_ip}:{port}"
+
+    mobile_url = f"{base_url}/m/tasks"
 
     img = qrcode.make(mobile_url)
     buf = BytesIO()
@@ -93,7 +107,7 @@ def get_mobile_qr(
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return {
         "url": mobile_url,
-        "local_url": f"{scheme}://127.0.0.1:{port}/m/tasks",
+        "local_url": mobile_url,
         "qr_data_url": f"data:image/png;base64,{b64}",
     }
 

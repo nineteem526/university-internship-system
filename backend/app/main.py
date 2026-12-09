@@ -11,6 +11,10 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from .settings import get_cors_origins, get_frontend_dist_dir, load_app_env
+
+load_app_env()
+
 from seed_data import seed_initial_data
 from .database import Base, SessionLocal, engine
 from .routers import (
@@ -46,7 +50,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -62,13 +66,13 @@ app.include_router(grades.router)
 app.include_router(workloads.router)
 app.include_router(config.router)
 
-FRONTEND_DIST = BACKEND_ROOT.parent / "frontend" / "dist"
+FRONTEND_DIST = get_frontend_dist_dir()
 if FRONTEND_DIST.exists():
     assets_dir = FRONTEND_DIST / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-    @app.get("/{full_path:path}")
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
     async def serve_spa(full_path: str):
         if full_path.startswith("api/") or full_path == "api":
             raise HTTPException(status_code=404, detail="API endpoint not found")

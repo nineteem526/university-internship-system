@@ -24,8 +24,9 @@ from app.models import (
 )
 from app.services.grading import compute_final_grade, compute_student_attendance_summary
 from app.services.workload import build_default_items, calculate_task_workload
+from app.settings import get_seed_password, get_upload_root
 
-UPLOAD_ROOT = BASE_DIR / "uploads"
+UPLOAD_ROOT = get_upload_root()
 
 
 def _create_sample_docx(task_id: int, file_name: str, heading: str, lines: list[str]) -> tuple[str, int]:
@@ -37,7 +38,12 @@ def _create_sample_docx(task_id: int, file_name: str, heading: str, lines: list[
     for line in lines:
         doc.add_paragraph(line)
     doc.save(str(target))
-    rel = target.relative_to(BASE_DIR).as_posix() if target.is_relative_to(BASE_DIR) else str(target)
+    if target.is_relative_to(UPLOAD_ROOT):
+        rel = f"uploads/{target.relative_to(UPLOAD_ROOT).as_posix()}"
+    elif target.is_relative_to(BASE_DIR):
+        rel = target.relative_to(BASE_DIR).as_posix()
+    else:
+        rel = str(target)
     return rel, target.stat().st_size
 
 
@@ -46,12 +52,14 @@ def seed_initial_data(db: Session) -> None:
         return
 
     now = now_local()
-    default_pw = hash_password("123456")
+    admin_pw = hash_password(get_seed_password("admin"))
+    teacher_pw = hash_password(get_seed_password("teacher"))
+    student_pw = hash_password(get_seed_password("student"))
 
     # 1. Users (admin / teachers / students)
     admin = User(
         username="admin",
-        password_hash=default_pw,
+        password_hash=admin_pw,
         name="张教务",
         role="admin",
         department="教务处实践教学科",
@@ -61,7 +69,7 @@ def seed_initial_data(db: Session) -> None:
     )
     t1 = User(
         username="T1001",
-        password_hash=default_pw,
+        password_hash=teacher_pw,
         name="王教授",
         role="teacher",
         department="计算机与软件工程学院",
@@ -71,7 +79,7 @@ def seed_initial_data(db: Session) -> None:
     )
     t2 = User(
         username="T1002",
-        password_hash=default_pw,
+        password_hash=teacher_pw,
         name="李副教授",
         role="teacher",
         department="计算机与软件工程学院",
@@ -81,7 +89,7 @@ def seed_initial_data(db: Session) -> None:
     )
     t3 = User(
         username="T1003",
-        password_hash=default_pw,
+        password_hash=teacher_pw,
         name="陈讲师",
         role="teacher",
         department="计算机与软件工程学院",
@@ -91,7 +99,7 @@ def seed_initial_data(db: Session) -> None:
     )
     t4 = User(
         username="T1004",
-        password_hash=default_pw,
+        password_hash=teacher_pw,
         name="赵老师",
         role="teacher",
         department="机电工程训练中心",
@@ -115,7 +123,7 @@ def seed_initial_data(db: Session) -> None:
     students = [
         User(
             username=sno,
-            password_hash=default_pw,
+            password_hash=student_pw,
             name=sname,
             role="student",
             department="计算机与软件工程学院",

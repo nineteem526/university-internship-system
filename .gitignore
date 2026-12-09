@@ -2,8 +2,14 @@ frontend/node_modules/
 frontend/dist/
 backend/data/*.db
 backend/uploads/
+backups/
 **/__pycache__/
 *.py[cod]
 .env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
 *.log
 .DS_Store
+release-*.tar.gz

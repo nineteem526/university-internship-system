@@ -19,8 +19,16 @@ def run_all_tests() -> None:
     tmp_cfg = tmp_dir / "workload_config.yaml"
     shutil.copy2(BACKEND_DIR / "config" / "workload_config.yaml", tmp_cfg)
 
+    os.environ["ENV_FILE"] = str(tmp_dir / ".env.test")
     os.environ["DATABASE_URL"] = f"sqlite:///{tmp_db.as_posix()}"
     os.environ["WORKLOAD_CONFIG_PATH"] = str(tmp_cfg)
+    os.environ["UPLOAD_ROOT"] = str(tmp_dir / "uploads")
+    os.environ["PUBLIC_BASE_URL"] = "http://42.121.217.198:8001"
+    os.environ["EXPOSE_DEMO_PASSWORDS"] = "false"
+    os.environ["SEED_ADMIN_PASSWORD"] = "TestAdmin#2026!"
+    os.environ["SEED_TEACHER_PASSWORD"] = "TestTeacher#2026!"
+    os.environ["SEED_STUDENT_PASSWORD"] = "TestStudent#2026!"
+    os.environ["JWT_SECRET"] = "test-jwt-secret-key-for-e2e-suite-2026"
 
     import seed_data
     from app.routers import documents
@@ -33,24 +41,32 @@ def run_all_tests() -> None:
     from app.main import app
 
     with TestClient(app) as client:
-        # 1. Health check
+        # 1. Health check (GET and HEAD)
         r = client.get("/api/health")
         assert r.status_code == 200 and r.json()["status"] == "ok", r.text
+        assert r.json()["public_url_configured"] is True
+        assert client.head("/api/health").status_code == 200
 
-        # 2. Auth & RBAC
+        # 2. Auth, hidden demo password & RBAC
+        demo_r = client.get("/api/auth/demo-accounts")
+        assert demo_r.status_code == 200
+        assert demo_r.json()["default_password"] == ""
+
+        # Legacy weak password must fail when custom seed passwords are used
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "123456"}).status_code == 401
         r_bad = client.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
         assert r_bad.status_code == 401
 
-        def login(username: str, password: str = "123456") -> dict:
+        def login(username: str, password: str) -> dict:
             resp = client.post("/api/auth/login", json={"username": username, "password": password})
             assert resp.status_code == 200, f"Login failed for {username}: {resp.text}"
             return resp.json()
 
-        admin_auth = login("admin")
-        t1_auth = login("T1001")
-        t2_auth = login("T1002")
-        t3_auth = login("T1003")
-        stu_auth = login("20230101")
+        admin_auth = login("admin", "TestAdmin#2026!")
+        t1_auth = login("T1001", "TestTeacher#2026!")
+        t2_auth = login("T1002", "TestTeacher#2026!")
+        t3_auth = login("T1003", "TestTeacher#2026!")
+        stu_auth = login("20230101", "TestStudent#2026!")
 
         admin_hdr = {"Authorization": f"Bearer {admin_auth['access_token']}"}
         t1_hdr = {"Authorization": f"Bearer {t1_auth['access_token']}"}
@@ -329,9 +345,19 @@ def run_all_tests() -> None:
         assert 11.25 in all_values
         assert 50 in all_values or 50.0 in all_values
 
-        # QR endpoint check
+        # QR endpoint check (must use configured PUBLIC_BASE_URL)
         qr_r = client.get("/api/system/mobile-qr")
-        assert qr_r.status_code == 200 and qr_r.json()["qr_data_url"].startswith("data:image/png;base64,")
+        assert qr_r.status_code == 200
+        assert qr_r.json()["url"] == "http://42.121.217.198:8001/m/tasks"
+        assert qr_r.json()["qr_data_url"].startswith("data:image/png;base64,")
+
+        # SPA routes check
+        if (BACKEND_DIR.parent / "frontend" / "dist" / "index.html").is_file():
+            assert client.get("/").status_code == 200
+            assert client.head("/").status_code == 200
+            assert client.get("/m/tasks").status_code == 200
+            assert client.get("/tasks/1").status_code == 200
+            assert client.get("/api/not-found-endpoint").status_code == 404
 
     # Cleanup temp directory safely
     shutil.rmtree(tmp_dir, ignore_errors=True)

@@ -45,7 +45,7 @@
             <el-input
               v-model="form.password"
               type="password"
-              placeholder="演示账号默认密码 123456"
+              placeholder="请输入登录密码"
               size="large"
               prefix-icon="Lock"
               show-password
@@ -65,7 +65,7 @@
 
         <div class="demo-box" v-if="demoAccounts.length">
           <div class="demo-title">
-            <span>演示快捷账号（点击自动填充，密码均为 123456）</span>
+            <span>演示快捷账号（{{ passwordHint }}）</span>
           </div>
           <div class="demo-grid">
             <el-tag
@@ -99,6 +99,8 @@ const auth = useAuthStore();
 
 const loading = ref(false);
 const demoAccounts = ref([]);
+const defaultPassword = ref("");
+const passwordHint = ref("点击标签快速填入账号");
 const form = reactive({
   username: "",
   password: "",
@@ -106,7 +108,11 @@ const form = reactive({
 
 function fillDemo(username) {
   form.username = username;
-  form.password = "123456";
+  if (defaultPassword.value) {
+    form.password = defaultPassword.value;
+  } else {
+    form.password = "";
+  }
 }
 
 async function handleLogin() {
@@ -133,6 +139,8 @@ onMounted(async () => {
   try {
     const res = await http.get("/auth/demo-accounts");
     demoAccounts.value = res.accounts || [];
+    defaultPassword.value = res.default_password || "";
+    passwordHint.value = res.password_hint || "点击标签快速填入账号";
   } catch {
     // ignore if offline
   }

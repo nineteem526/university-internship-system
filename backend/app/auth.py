@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import User
+from .settings import get_jwt_secret
 
-JWT_SECRET = os.environ.get("JWT_SECRET", "internship-system-secret-key-2026")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = 24
 
@@ -35,7 +35,7 @@ def create_access_token(user: User) -> str:
         "role": user.role,
         "exp": int((now + timedelta(hours=JWT_EXPIRE_HOURS)).timestamp()),
     }
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
 def _extract_token(request: Request) -> Optional[str]:
@@ -58,7 +58,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
             detail="未登录或登录凭证缺失",
         )
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         user_id = int(payload.get("sub", 0))
     except Exception:
         raise HTTPException(
