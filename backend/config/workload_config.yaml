@@ -1,0 +1,31 @@
+standard_class_size:
+  普通课: 40
+  外语类课(不含大学英语、各专业的专业英语): 35
+  体育类课程、艺术类课程: 30
+  翔宇创新精英班课程（小班化）: 30
+  翔宇竞赛实验班课程: 35
+
+internship_type_rules:
+  机电工程训练中心、汽车修理实习、创新实习:
+    mode: ratio
+    factor: 25
+  翔宇创新精英班实习（实训）:
+    mode: fixed
+    factor: 20
+  其他实习（含社会实践）：包括实训和课程设计等:
+    mode: ratio
+    factor: 20
+
+attendance_rules:
+  base_score: 100
+  deductions:
+    present: 0
+    late: 3
+    early_leave: 3
+    leave: 1
+    absent: 10
+  absent_warning_ratio: 0.333
+
+grade_weights:
+  internship: 0.8
+  attendance: 0.2
