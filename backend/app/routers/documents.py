@@ -43,20 +43,35 @@ def _resolve_stored_path(stored_path: str) -> Path:
     return BASE_DIR / p
 
 
-def _check_task_doc_write_permission(db: Session, task: InternshipTask, user: User) -> None:
+def _can_access_task_documents(db: Session, task: Optional[InternshipTask], user: User) -> bool:
+    if task is None:
+        return False
     if user.role == "admin":
-        return
+        return True
     if user.role != "teacher":
-        raise HTTPException(status_code=403, detail="学生无权上传或删除实习文档")
-    is_resp = task.responsible_teacher_id == user.id
-    is_part = (
-        db.query(TaskParticipant)
-        .filter(TaskParticipant.task_id == task.id, TaskParticipant.teacher_id == user.id)
-        .first()
-        is not None
-    )
-    if not (is_resp or is_part):
-        raise HTTPException(status_code=403, detail="仅教务员或该任务参与教师可管理文档")
+        return False
+    if task.responsible_teacher_id == user.id:
+        return True
+    return db.query(TaskParticipant).filter(
+        TaskParticipant.task_id == task.id, TaskParticipant.teacher_id == user.id
+    ).first() is not None
+
+
+def _require_task_documents(db: Session, task: Optional[InternshipTask], user: User) -> None:
+    # A missing object and an inaccessible object have the same response.
+    if not _can_access_task_documents(db, task, user):
+        raise HTTPException(status_code=404, detail="资源不存在")
+
+
+def _check_task_doc_write_permission(db: Session, task: InternshipTask, user: User) -> None:
+    _require_task_documents(db, task, user)
+
+
+def _target_category(db: Session, category_id: int, task_id: int) -> DocCategory:
+    category = db.query(DocCategory).filter(DocCategory.id == category_id).first()
+    if category is None or category.task_id not in (None, task_id):
+        raise HTTPException(status_code=404, detail="资源不存在")
+    return category
 
 
 def _serialize_doc(doc: TaskDocument, category_name: str = "") -> Dict[str, Any]:
@@ -85,8 +100,7 @@ def get_doc_category_tree(
     task = None
     if task_id is not None:
         task = db.query(InternshipTask).filter(InternshipTask.id == task_id).first()
-        if not task:
-            raise HTTPException(status_code=404, detail="实习任务不存在")
+        _require_task_documents(db, task, _user)
 
     q = db.query(DocCategory)
     if task_id is not None:
@@ -111,7 +125,10 @@ def get_doc_category_tree(
         for d in curr_docs:
             docs_by_cat.setdefault(d.category_id, []).append(_serialize_doc(d))
 
-        if task.previous_task_id:
+        previous_task = db.query(InternshipTask).filter(
+            InternshipTask.id == task.previous_task_id
+        ).first() if task.previous_task_id else None
+        if _can_access_task_documents(db, previous_task, _user):
             prev_docs = (
                 db.query(TaskDocument)
                 .filter(TaskDocument.task_id == task.previous_task_id)
@@ -125,6 +142,9 @@ def get_doc_category_tree(
                 if pd.category:
                     prev_docs_by_cat_name.setdefault(pd.category.name.strip(), []).append(sd)
 
+    previous_task_accessible = bool(task and task.previous_task_id and _can_access_task_documents(
+        db, db.query(InternshipTask).filter(InternshipTask.id == task.previous_task_id).first(), _user
+    ))
     node_map: Dict[int, Dict[str, Any]] = {}
     for c in categories:
         # Match previous docs by category_id or same category name
@@ -158,8 +178,8 @@ def get_doc_category_tree(
 
     return {
         "task_id": task_id,
-        "has_previous_task": bool(task and task.previous_task_id),
-        "previous_task_id": task.previous_task_id if task else None,
+        "has_previous_task": bool(task and task.previous_task_id and previous_task_accessible),
+        "previous_task_id": task.previous_task_id if task and previous_task_accessible else None,
         "tree": roots,
         "all_previous_documents": all_prev_docs,
     }
@@ -280,12 +300,12 @@ async def upload_task_document(
     db: Session = Depends(get_db),
 ):
     task = db.query(InternshipTask).filter(InternshipTask.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="实习任务不存在")
-    _check_task_doc_write_permission(db, task, current_user)
+    _require_task_documents(db, task, current_user)
 
     target_cat: Optional[DocCategory] = None
     if new_category_name and new_category_name.strip():
+        if parent_category_id is not None:
+            _target_category(db, parent_category_id, task_id)
         target_cat = DocCategory(
             name=new_category_name.strip(),
             parent_id=parent_category_id,
@@ -298,9 +318,7 @@ async def upload_task_document(
         db.add(target_cat)
         db.flush()
     elif category_id is not None:
-        target_cat = db.query(DocCategory).filter(DocCategory.id == category_id).first()
-        if not target_cat:
-            raise HTTPException(status_code=400, detail="指定的文档分类不存在")
+        target_cat = _target_category(db, category_id, task_id)
     else:
         raise HTTPException(status_code=400, detail="请选择已有分类或输入新分类名称")
 
@@ -342,19 +360,23 @@ def copy_document_from_previous(
     db: Session = Depends(get_db),
 ):
     task = db.query(InternshipTask).filter(InternshipTask.id == task_id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="实习任务不存在")
-    _check_task_doc_write_permission(db, task, current_user)
+    _require_task_documents(db, task, current_user)
 
     src = db.query(TaskDocument).filter(TaskDocument.id == payload.source_doc_id).first()
-    if not src:
-        raise HTTPException(status_code=404, detail="源文档不存在")
+    source_task = db.query(InternshipTask).filter(
+        InternshipTask.id == src.task_id
+    ).first() if src else None
+    if not src or src.task_id != task.previous_task_id:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    _require_task_documents(db, source_task, current_user)
 
     src_abs = _resolve_stored_path(src.stored_path)
     if not src_abs.exists():
         raise HTTPException(status_code=404, detail="源文档物理文件不存在")
 
     target_cat_id = payload.target_category_id
+    if target_cat_id is not None:
+        _target_category(db, target_cat_id, task_id)
     if target_cat_id is None:
         # Match global category or same name category for current task
         if src.category and src.category.task_id is None:
@@ -371,9 +393,11 @@ def copy_document_from_previous(
             if same_name:
                 target_cat_id = same_name.id
             else:
+                parent = db.query(DocCategory).filter(DocCategory.id == src.category.parent_id).first()
+                safe_parent_id = parent.id if parent and parent.task_id in (None, task_id) else None
                 new_cat = DocCategory(
                     name=src.category.name,
-                    parent_id=src.category.parent_id,
+                    parent_id=safe_parent_id,
                     is_required=False,
                     is_system=False,
                     task_id=task_id,
@@ -416,8 +440,8 @@ def download_document(
     db: Session = Depends(get_db),
 ):
     doc = db.query(TaskDocument).filter(TaskDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="文档记录不存在")
+    task = db.query(InternshipTask).filter(InternshipTask.id == doc.task_id).first() if doc else None
+    _require_task_documents(db, task, _user)
     abs_path = _resolve_stored_path(doc.stored_path)
     if not abs_path.exists():
         raise HTTPException(status_code=404, detail="文档物理文件不存在")
@@ -437,11 +461,8 @@ def delete_document(
     db: Session = Depends(get_db),
 ):
     doc = db.query(TaskDocument).filter(TaskDocument.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="文档不存在")
-    task = db.query(InternshipTask).filter(InternshipTask.id == doc.task_id).first()
-    if task:
-        _check_task_doc_write_permission(db, task, current_user)
+    task = db.query(InternshipTask).filter(InternshipTask.id == doc.task_id).first() if doc else None
+    _require_task_documents(db, task, current_user)
 
     abs_path = _resolve_stored_path(doc.stored_path)
     db.delete(doc)
