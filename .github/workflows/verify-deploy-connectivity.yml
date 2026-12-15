@@ -1,0 +1,32 @@
+name: Verify deployment connectivity
+on:
+  push:
+    branches: [ops/verify-deploy-connectivity]
+    paths: [.github/workflows/verify-deploy-connectivity.yml]
+permissions: {}
+jobs:
+  key-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify host and authenticate without running a deployment
+        shell: bash
+        env:
+          HOST: ${{ secrets.ECS_HOST }}
+          PORT: ${{ secrets.ECS_PORT }}
+          DEPLOY_USER: ${{ secrets.ECS_USER }}
+          KEY: ${{ secrets.ECS_SSH_KEY }}
+          HOST_FINGERPRINT: SHA256:TThY2t4r1n2T18y2puwnENrb/9byyf9nUvYE8Y5eU8Y
+        run: |
+          set -euo pipefail
+          port="${PORT:-22}"
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$port" =~ ^[0-9]{1,5}$ && "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && -n "$KEY" ]] || { echo 'Deployment inputs are missing or invalid'; exit 1; }
+          umask 077
+          d="$(mktemp -d)"
+          trap 'rm -f -- "$d/key" "$d/hostkey"; rmdir -- "$d"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$d/key"
+          unset KEY
+          ssh-keyscan -T 8 -t ed25519 -p "$port" "$HOST" > "$d/hostkey" 2>/dev/null || { echo 'SSH host-key handshake failed before authentication'; exit 1; }
+          [[ "$(ssh-keygen -lf "$d/hostkey" | awk '{print $2}' | sort -u)" == "$HOST_FINGERPRINT" ]] || { echo 'Host identity does not match the verified server'; exit 1; }
+          ssh -T -i "$d/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/hostkey" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=10 -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ClearAllForwardings=yes -o ForwardAgent=no -l "$DEPLOY_USER" -- "$HOST" true >/dev/null 2>&1 || { echo 'Verified host reached, but deployment-key login failed'; exit 1; }
+          echo 'Deployment-key authentication succeeded; no deploy was run.'
