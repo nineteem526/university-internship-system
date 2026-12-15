@@ -4,6 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/_runtime.sh"
 
+# Guard before any persistent directory, release, launcher or runtime changes.
+if [ "${REQUIRE_LOCAL_SQLITE_BACKUP:-0}" = 1 ]; then
+  require_local_sqlite_backup
+fi
 ensure_base_dirs
 PORT="$(resolve_port)"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
@@ -24,7 +28,7 @@ if [ $# -ge 2 ]; then
     PREV_TARGET="$(readlink -f "$APP_DIR/current" || true)"
   fi
 
-  if [ -f "$DATA_DIR/internship.db" ]; then
+  if [ "${REQUIRE_LOCAL_SQLITE_BACKUP:-0}" != 1 ] && [ -f "$DATA_DIR/internship.db" ]; then
     "$SCRIPT_DIR/backup.sh" >/dev/null || true
   fi
 
@@ -36,8 +40,6 @@ if [ $# -ge 2 ]; then
 
   if [ -d "$RELEASE_DIR/scripts" ]; then
     find "$RELEASE_DIR/scripts" -type f -name '*.sh' -exec sed -i 's/\r$//' {} \; 2>/dev/null || true
-    cp -f "$RELEASE_DIR/scripts/"*.sh "$BIN_DIR/" 2>/dev/null || true
-    chmod +x "$BIN_DIR/"*.sh 2>/dev/null || true
   fi
 
   if [ -f "$RELEASE_DIR/backend/app/settings.py" ]; then
@@ -91,7 +93,7 @@ elif [ $# -eq 0 ]; then
     exit 2
   fi
   CURRENT_REAL="$(readlink -f "$APP_DIR/current")"
-  if [ -f "$DATA_DIR/internship.db" ]; then
+  if [ "${REQUIRE_LOCAL_SQLITE_BACKUP:-0}" != 1 ] && [ -f "$DATA_DIR/internship.db" ]; then
     "$SCRIPT_DIR/backup.sh" >/dev/null || true
   fi
   log_deploy "=== Restarting/refreshing active release $(basename "$CURRENT_REAL") ==="

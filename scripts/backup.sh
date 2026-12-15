@@ -5,33 +5,47 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/_runtime.sh"
 
 ensure_base_dirs
-KEEP_BACKUPS="${KEEP_BACKUPS:-10}"
+# Preserve all historical archives. Alert an operator before capacity becomes
+# an issue; review independent copies and available space before intervention.
+shopt -s nullglob
+existing_backups=("$BACKUPS_DIR"/backup-*.tar.gz)
+shopt -u nullglob
+if [ "${#existing_backups[@]}" -ge 10 ]; then
+  echo "WARNING: At least 10 backup archives exist; check free space and verify independent copies. Arrange reviewed retention; no archives were deleted." >&2
+fi
+
 TS="$(date '+%Y%m%d-%H%M%S')"
 STAGE_DIR="$(mktemp -d)"
-ARCHIVE_PATH="$BACKUPS_DIR/backup-${TS}.tar.gz"
+TEMP_ARCHIVE="$(mktemp "$BACKUPS_DIR/.backup-${TS}-XXXXXXXX.tar.gz.partial")"
+ARCHIVE_PATH="$BACKUPS_DIR/backup-${TEMP_ARCHIVE##*/.backup-}"
+ARCHIVE_PATH="${ARCHIVE_PATH%.partial}"
 
 cleanup() {
   rm -rf "$STAGE_DIR"
+  rm -f "$TEMP_ARCHIVE"
 }
 trap cleanup EXIT
 
 DB_FILE="$DATA_DIR/internship.db"
-if [ -f "$DB_FILE" ]; then
-  python3 - "$DB_FILE" "$STAGE_DIR/internship.db" <<'PY'
+if [ ! -f "$DB_FILE" ]; then
+  echo "ERROR: Required SQLite database is missing: $DB_FILE" >&2
+  exit 1
+fi
+python3 - "$DB_FILE" "$STAGE_DIR/internship.db" <<'PY'
 import sqlite3, sys
+from pathlib import Path
 src_path, dst_path = sys.argv[1], sys.argv[2]
-src = sqlite3.connect(src_path)
+src = sqlite3.connect(Path(src_path).resolve().as_uri() + "?mode=ro", uri=True)
 dst = sqlite3.connect(dst_path)
 with dst:
     src.backup(dst)
 dst.close()
 src.close()
 PY
-fi
 
 mkdir -p "$STAGE_DIR/uploads" "$STAGE_DIR/config"
 if [ -d "$UPLOADS_DIR" ]; then
-  cp -a "$UPLOADS_DIR/." "$STAGE_DIR/uploads/" 2>/dev/null || true
+  cp -a "$UPLOADS_DIR/." "$STAGE_DIR/uploads/"
 fi
 if [ -f "$CONFIG_FILE" ]; then
   cp -a "$CONFIG_FILE" "$STAGE_DIR/config/workload_config.yaml"
@@ -53,17 +67,11 @@ fi
   echo "schema_version=$SCHEMA_VER"
 } > "$STAGE_DIR/BACKUP_META"
 
-tar -czf "$ARCHIVE_PATH" -C "$STAGE_DIR" .
+tar -czf "$TEMP_ARCHIVE" -C "$STAGE_DIR" .
+mv -n "$TEMP_ARCHIVE" "$ARCHIVE_PATH"
+if [ -e "$TEMP_ARCHIVE" ]; then
+  echo "ERROR: Backup destination already exists: $ARCHIVE_PATH" >&2
+  exit 1
+fi
 log_deploy "Created backup archive: $ARCHIVE_PATH (schema=$SCHEMA_VER, release=$ACTIVE_SHA)"
 echo "BACKUP_OK: $ARCHIVE_PATH"
-
-mapfile -t ALL_BACKUPS < <(ls -1t "$BACKUPS_DIR"/backup-*.tar.gz 2>/dev/null || true)
-count=0
-for b in "${ALL_BACKUPS[@]}"; do
-  count=$((count + 1))
-  if [ "$count" -le "$KEEP_BACKUPS" ]; then
-    continue
-  fi
-  rm -f "$b"
-  log_deploy "Pruned old backup: $(basename "$b")"
-done

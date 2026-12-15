@@ -247,3 +247,19 @@ wait_for_health() {
   fi
   return 1
 }
+
+# Opt-in only: fail before stopping or changing the active release.
+require_local_sqlite_backup() {
+  if [ ! -d "$DATA_DIR" ] || [ ! -d "$UPLOADS_DIR" ] || [ ! -d "$CONFIG_DIR" ] || [ ! -d "$BACKUPS_DIR" ] || [ ! -d "$LOG_DIR" ] || [ ! -d "$RUN_DIR" ] || [ ! -d "$RELEASES_DIR" ] || [ ! -d "$INCOMING_DIR" ] || [ ! -d "$BIN_DIR" ] || [ "$(detect_runtime_mode)" != venv ] || [ ! -L "$APP_DIR/current" ] || [ ! -d "$APP_DIR/current" ] || [ ! -f "$ENV_FILE" ] || [ ! -f "$DATA_DIR/internship.db" ] || [ ! -f "$PID_FILE" ]; then
+    echo "ERROR: unsupported or incomplete local SQLite deployment" >&2
+    return 1
+  fi
+  if ! python3 "$SCRIPT_DIR/verify_local_sqlite.py" "$ENV_FILE" "$DATA_DIR/internship.db" "$PID_FILE"; then
+    echo "ERROR: local SQLite configuration or running process could not be verified" >&2
+    return 1
+  fi
+  if ! bash "$SCRIPT_DIR/backup.sh"; then
+    echo "ERROR: required backup failed; release unchanged" >&2
+    return 1
+  fi
+}

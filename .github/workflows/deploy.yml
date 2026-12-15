@@ -119,30 +119,22 @@ jobs:
           TARBALL="release-${SHA_SHORT}.tar.gz"
           TARGET_APP_DIR="${APP_DIR:-/home/${ECS_USER}/apps/university-internship-system}"
           ssh -i ~/.ssh/deploy_key -p "${ECS_PORT:-22}" "${ECS_USER}@${ECS_HOST}" \
-            "mkdir -p '${TARGET_APP_DIR}/incoming' '${TARGET_APP_DIR}/bin'"
+            "mkdir -p '${TARGET_APP_DIR}/incoming'"
           scp -i ~/.ssh/deploy_key -P "${ECS_PORT:-22}" "$TARBALL" \
             "${ECS_USER}@${ECS_HOST}:${TARGET_APP_DIR}/incoming/${TARBALL}"
           ssh -i ~/.ssh/deploy_key -p "${ECS_PORT:-22}" "${ECS_USER}@${ECS_HOST}" "bash -s" <<EOF
           set -euo pipefail
           TMP_EXT="\$(mktemp -d)"
           tar -xzf "${TARGET_APP_DIR}/incoming/${TARBALL}" -C "\$TMP_EXT"
-          cp -f "\$TMP_EXT"/scripts/*.sh "${TARGET_APP_DIR}/bin/"
-          chmod +x "${TARGET_APP_DIR}/bin/"*.sh
-          rm -rf "\$TMP_EXT"
-          APP_DIR="${TARGET_APP_DIR}" DEPLOY_MODE="${DEPLOY_MODE}" \
-            "${TARGET_APP_DIR}/bin/deploy.sh" "${SHA_SHORT}" "${TARGET_APP_DIR}/incoming/${TARBALL}"
-          APP_DIR="${TARGET_APP_DIR}" "${TARGET_APP_DIR}/bin/status.sh"
+          trap 'rm -rf "\$TMP_EXT"' EXIT
+          for script in "\$TMP_EXT"/scripts/*.sh; do bash -n "\$script"; done
+          python3 -m py_compile "\$TMP_EXT/scripts/verify_local_sqlite.py"
+          APP_DIR="${TARGET_APP_DIR}" DEPLOY_MODE="${DEPLOY_MODE}" REQUIRE_LOCAL_SQLITE_BACKUP=1 \
+            bash "\$TMP_EXT/scripts/deploy.sh" "${SHA_SHORT}" "${TARGET_APP_DIR}/incoming/${TARBALL}"
           EOF
 
-      - name: Execute remote rollback on Aliyun ECS
+      - name: Refuse manual rollback during guarded rollout
         if: ${{ inputs.rollback_sha != '' }}
-        env:
-          ECS_HOST: ${{ secrets.ECS_HOST }}
-          ECS_PORT: ${{ secrets.ECS_PORT }}
-          ECS_USER: ${{ secrets.ECS_USER }}
-          APP_DIR: ${{ secrets.APP_DIR }}
-          TARGET_SHA: ${{ inputs.rollback_sha }}
         run: |
-          TARGET_APP_DIR="${APP_DIR:-/home/${ECS_USER}/apps/university-internship-system}"
-          ssh -i ~/.ssh/deploy_key -p "${ECS_PORT:-22}" "${ECS_USER}@${ECS_HOST}" \
-            "APP_DIR='${TARGET_APP_DIR}' '${TARGET_APP_DIR}/bin/rollback.sh' '${TARGET_SHA}'"
+          echo "Manual rollback is disabled: no guarded rollback launcher is installed." >&2
+          exit 1
