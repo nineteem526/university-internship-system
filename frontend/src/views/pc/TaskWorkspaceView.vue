@@ -213,7 +213,7 @@
                 保存本次点名
               </el-button>
             </div>
-            <el-button size="small" @click="openStudentSyncDialog">维护学生名册 ({{ task.students?.length || 0 }})</el-button>
+            <el-button v-if="canEditDocs" size="small" @click="openStudentSyncDialog">维护学生名册 ({{ task.students?.length || 0 }})</el-button>
           </div>
 
           <el-table :data="attDraft" border stripe size="small" style="margin-bottom: 18px">

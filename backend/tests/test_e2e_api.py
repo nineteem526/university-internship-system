@@ -209,6 +209,19 @@ def run_all_tests() -> None:
         assert copy_r.status_code == 200
         assert copy_r.json()["source_doc_id"] == prev_doc_id
 
+        # Student roster: admin and responsible teacher may sync; unrelated roles cannot.
+        roster_url = f"/api/tasks/{new_task_id}/students"
+        original_roster = client.get(roster_url, headers=admin_hdr).json()
+        roster_ids = [row["student_id"] for row in original_roster]
+        for hdr in (admin_hdr, t1_hdr):
+            response = client.put(roster_url, headers=hdr, json={"student_ids": roster_ids})
+            assert response.status_code == 200, response.text
+            assert response.json() == original_roster
+        for hdr in (t2_hdr, stu_hdr):
+            response = client.put(roster_url, headers=hdr, json={"student_ids": []})
+            assert response.status_code == 403, response.text
+            assert client.get(roster_url, headers=admin_hdr).json() == original_roster
+
         # 8. Select participant teachers
         part_r = client.put(
             f"/api/tasks/{new_task_id}/participants",
@@ -217,6 +230,9 @@ def run_all_tests() -> None:
         )
         assert part_r.status_code == 200
         assert len(part_r.json()) == 3
+        response = client.put(roster_url, headers=t2_hdr, json={"student_ids": roster_ids})
+        assert response.status_code == 200, response.text
+        assert response.json() == original_roster
 
         # 9. Attendance + Grades sync + Student inquiry
         task_students = client.get(f"/api/tasks/{new_task_id}/students", headers=t1_hdr).json()

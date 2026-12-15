@@ -465,6 +465,15 @@ def sync_task_students(
     task = db.query(InternshipTask).filter(InternshipTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="实习任务不存在")
+    if current_user.role == "teacher":
+        is_participant = (
+            db.query(TaskParticipant)
+            .filter(TaskParticipant.task_id == task.id, TaskParticipant.teacher_id == current_user.id)
+            .first()
+            is not None
+        )
+        if task.responsible_teacher_id != current_user.id and not is_participant:
+            raise HTTPException(status_code=403, detail="仅教务员或该任务指导教师可维护学生名册")
     students = db.query(User).filter(User.role == "student", User.id.in_(payload.student_ids)).all()
     db.query(TaskStudent).filter(TaskStudent.task_id == task_id).delete(synchronize_session=False)
     for st in students:
