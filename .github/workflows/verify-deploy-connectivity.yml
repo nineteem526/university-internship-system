@@ -20,7 +20,14 @@ jobs:
         run: |
           set -euo pipefail
           port="${PORT:-22}"
-          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$port" =~ ^[0-9]{1,5}$ && "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && -n "$KEY" ]] || { echo 'Deployment inputs are missing or invalid'; exit 1; }
+          bad=0
+          [[ -n "$HOST" ]] || { echo 'ECS_HOST is not available'; bad=1; }
+          [[ -z "$HOST" || "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'ECS_HOST is not a bare hostname or IPv4 address'; bad=1; }
+          [[ "$port" =~ ^[0-9]{1,5}$ ]] || { echo 'ECS_PORT is not numeric'; bad=1; }
+          [[ -n "$DEPLOY_USER" ]] || { echo 'ECS_USER is not available'; bad=1; }
+          [[ -z "$DEPLOY_USER" || "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || { echo 'ECS_USER is not a valid Linux account name'; bad=1; }
+          [[ -n "$KEY" ]] || { echo 'ECS_SSH_KEY is not available'; bad=1; }
+          [[ "$bad" == 0 ]] || exit 1
           umask 077
           d="$(mktemp -d)"
           trap 'rm -f -- "$d/key" "$d/hostkey"; rmdir -- "$d"' EXIT
